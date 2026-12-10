@@ -842,6 +842,17 @@ function clampD(row) {
   return false;
 }
 
+function autoFill(it, row) {
+  const ex = exOf(it), fields = fieldsFor(ex).map(f => f[0]);
+  if (fields.includes('charge') && row.charge == null) row.charge = it.suggestion?.charge ?? null;
+  if (fields.includes('reps') && row.reps == null) row.reps = it.presc.repsMax ?? null;
+  if (fields.includes('repsD') && row.repsD == null) row.repsD = row.reps;
+  clampD(row);
+  if (ex.mesure === 'sled' && row.temps == null) return false;
+  row.done = true;
+  return true;
+}
+
 function propagateCharge(it, ri) {
   const v = it.rows[ri].charge;
   it.rows.forEach((r, j) => { if (j > ri && !r.done) r.charge = v; });
@@ -907,6 +918,7 @@ function exerciseCardHTML(it, i, l) {
       <div id="alerts-${i}">${alertsHTML(it, l)}</div>
       ${rows}
       ${it.skipped ? '' : `<div class="actions">
+        <button class="mini" data-act="allok" data-i="${i}">✓ Tout</button>
         <button class="mini" data-act="addset" data-i="${i}">+ ${ex.mesure === 'sled' ? 'passage' : 'série'}</button>
         <button class="mini" data-act="delset" data-i="${i}">− retirer</button>
         <button class="mini" data-act="sub" data-i="${i}">Substituer</button>
@@ -981,8 +993,11 @@ async function finishSession() {
   const l = getLive();
   const missingTime = l.items.some(it => !it.skipped && exOf(it).mesure === 'sled' && it.rows.some(r => r.done && r.temps == null));
   if (missingTime) return toast('Sled : temps obligatoire sur chaque passage');
+  const unchecked = l.items.reduce((n, it) => n + (it.skipped ? 0 : it.rows.filter(r => !r.done).length), 0);
+  if (unchecked && confirm(`${unchecked} série${unchecked > 1 ? 's' : ''} pas cochée${unchecked > 1 ? 's' : ''}.\n\nOK = je les ai faites (charges et reps prévues)\nAnnuler = je ne les ai pas faites`)) {
+    for (const it of l.items) if (!it.skipped) it.rows.filter(r => !r.done).forEach(r => autoFill(it, r));
+  }
   const doneCount = l.items.reduce((n, it) => n + (it.skipped ? 0 : it.rows.filter(r => r.done).length), 0);
-  if (!doneCount && !confirm('Aucune série validée. Enregistrer quand même ?')) return;
   const sets = [];
   for (const it of l.items) {
     if (it.skipped) continue;
@@ -1915,7 +1930,7 @@ const RENDERERS = {
         <input type="file" id="importInput" accept=".json,application/json" hidden>
         <div class="mute">Les données ne sont que sur ce téléphone. Exporte une sauvegarde chaque semaine (Fichiers / iCloud Drive).</div>
       </div>
-      <div class="mute" style="text-align:center">App Sport · v0.9 (dates + efficacité)</div>`;
+      <div class="mute" style="text-align:center">App Sport · v0.10 (validation rapide)</div>`;
   }
 };
 
@@ -1956,6 +1971,13 @@ const ACTIONS = {
     row.done = true;
     saveLive(); renderView();
     if (it.rows.some(r => !r.done)) startRest(it.repos);
+  },
+  allok: b => {
+    const l = getLive(), it = l.items[+b.dataset.i];
+    const all = it.rows.every(r => r.done);
+    if (all) it.rows.forEach(r => { r.done = false; });
+    else if (it.rows.filter(r => !r.done).map(r => autoFill(it, r)).includes(false)) toast('Sled : saisis le temps des passages restants');
+    saveLive(); renderView();
   },
   addset: b => {
     const it = getLive().items[+b.dataset.i], last = it.rows[it.rows.length - 1];
